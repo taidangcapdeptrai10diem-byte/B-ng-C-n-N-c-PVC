@@ -1,0 +1,32 @@
+// Supabase Edge Function: supabase/functions/notify-order/index.ts
+// Triển khai: supabase functions deploy notify-order --no-verify-jwt
+// Secrets: supabase secrets set RESEND_API_KEY=... ADMIN_EMAIL=admin@congty.vn
+FROM_EMAIL="Que Son TTB <donhang@your-domain.vn>" WEBHOOK_SECRET=chuoi-bi-mat
+// Kích hoạt: Dashboard > Database > Webhooks > tạo webhook cho bảng orders, sự
+kiện INSERT,
+// gọi Edge Function notify-order, thêm header x-webhook-secret =
+WEBHOOK_SECRET.
+const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":
+"&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+Deno.serve(async (req) => {
+ if (req.headers.get("x-webhook-secret") !== Deno.env.get("WEBHOOK_SECRET"))
+return new Response("forbidden", { status: 403 });
+ const { record: o } = await req.json();
+ if (!o) return new Response("no record", { status: 400 });
+ const rows = o.items.map((i: any) => `<li>${esc(i.code)} × ${i.qty}
+${esc(i.unit)} = ${Number(i.amount).toLocaleString("vi-VN")} đ</li>`).join("");
+ const html = `<h3>Đơn hàng mới ${esc(o.code)}</h3>
+ <p><b>${esc(o.customer_name)}</b> – ${esc(o.phone)}<br>${esc(o.company)}
+<br>${esc(o.address)}<br>Ghi chú: ${esc(o.note)}</p>
+ <ul>${rows}</ul><p><b>Tổng tiền: ${Number(o.total).toLocaleString("vi-VN")}
+đ</b></p>`;
+ const r = await fetch("https://api.resend.com/emails", {
+ method: "POST",
+ headers: { Authorization: `Bearer ${Deno.env.get("RESEND_API_KEY")}`,
+"Content-Type": "application/json" },
+ body: JSON.stringify({ from: Deno.env.get("FROM_EMAIL"), to:
+[Deno.env.get("ADMIN_EMAIL")], subject: `Đơn hàng mới ${o.code}`, html }),
+ });
+ return new Response(r.ok ? "ok" : "email failed", { status: r.ok ? 200 : 502
+});
+});
